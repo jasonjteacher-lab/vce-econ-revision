@@ -1,0 +1,510 @@
+import React, { useEffect, useRef, useState } from "react";
+
+// Minimalist, white background exam revision site
+// - Countdown to exam
+// - Schedule with milestones and ICS export
+// - Upload area (client-side) for students' practice exams
+// - Personal checklist saved to localStorage
+// - Clean, accessible, mobile-first
+// - Dev self-tests (open with ?dev=1)
+
+// ---------- Utilities ----------
+const fmt = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
+function classNames(...cls) {
+  return cls.filter(Boolean).join(" ");
+}
+
+function download(filename, text) {
+  const el = document.createElement("a");
+  el.setAttribute("href", "data:text/calendar;charset=utf-8," + encodeURIComponent(text));
+  el.setAttribute("download", filename);
+  el.style.display = "none";
+  document.body.appendChild(el);
+  el.click();
+  document.body.removeChild(el);
+}
+
+function toICS({ title, description, location, start, end }) {
+  const dt = (d) => {
+    const pad = (n) => String(n).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    const mm = pad(d.getMonth() + 1);
+    const dd = pad(d.getDate());
+    const HH = pad(d.getHours());
+    const MM = pad(d.getMinutes());
+    const SS = pad(d.getSeconds());
+    return `${yyyy}${mm}${dd}T${HH}${MM}${SS}`;
+  };
+
+  const uid = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : `uid-${Date.now()}`;
+
+  return `BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//VCE Econ Revision//EN\nBEGIN:VEVENT\nUID:${uid}\nDTSTAMP:${dt(new Date())}\nDTSTART:${dt(start)}\nDTEND:${dt(end)}\nSUMMARY:${title}\nDESCRIPTION:${(description || "").replace(/\n/g, "\\n")}\nLOCATION:${location || ""}\nEND:VEVENT\nEND:VCALENDAR`;
+}
+
+// ---------- Data (from your schedule) ----------
+const EXAM_DATE = new Date("2025-10-30T11:45:00"); // As provided (11:45)
+
+const schedule = [
+  {
+    id: "t3w9",
+    label: "Term 3 · Week 9",
+    date: null,
+    inClass: ["2025 Compak Exam (in-class double period)"],
+    home: [],
+  },
+  {
+    id: "hols",
+    label: "School Holidays",
+    date: null,
+    inClass: ["TRIAL EXAM AT SCHOOL: 2025 TSSM Exam"],
+    home: [],
+  },
+  {
+    id: "t4w1",
+    label: "Term 4 · Week 1",
+    date: new Date("2025-10-10T00:00:00"),
+    // FIX: the semicolon here caused the syntax error. It must be a comma.
+    inClass: ["2023 VCAA Exam (in class Friday 10 Oct)"],
+    home: ["Practice Exam due: 2024 CPAP Exam (Fri 10 Oct)"]
+  },
+  {
+    id: "t4w2",
+    label: "Term 4 · Week 2",
+    date: new Date("2025-10-17T00:00:00"),
+    inClass: ["2024 VCAA Exam (Full length) (Fri 17 Oct)"],
+    home: ["Practice Exam due: 2022 VCAA Exam (Fri 17 Oct)"]
+  },
+  {
+    id: "t4w3",
+    label: "Term 4 · Week 3",
+    date: new Date("2025-10-24T00:00:00"),
+    inClass: [],
+    home: ["Practice Exam due: 2024 Compak Exam (Fri 24 Oct)"]
+  },
+  {
+    id: "t4w4a",
+    label: "Term 4 · Week 4",
+    date: new Date("2025-10-28T00:00:00"),
+    inClass: ["Final day to submit single questions (by 12:00pm) – Tue 28 Oct"],
+    home: [],
+  },
+  {
+    id: "t4w4b",
+    label: "Zoom Consultation Day",
+    date: new Date("2025-10-29T15:15:00"),
+    inClass: [
+      "Zoom – last minute questions (Wed 29 Oct, 3:15 PM)",
+      "Meeting ID: 832 120 9121",
+      "Passcode: 512124",
+    ],
+    home: [],
+    zoom: {
+      title: "VCE Economics – Zoom Consultation",
+      start: new Date("2025-10-29T15:15:00"),
+      end: new Date("2025-10-29T16:15:00"),
+      location: "Zoom (ID: 832 120 9121, Passcode: 512124)",
+      description:
+        "Last minute Q&A before the exam. Join with Meeting ID 832 120 9121 and Passcode 512124.",
+    },
+  },
+  {
+    id: "exam",
+    label: "EXAM DAY",
+    date: EXAM_DATE,
+    inClass: ["Economics Exam: Thu 30 Oct, 11:45 – 2:00"],
+    home: [],
+  },
+];
+
+const reminders = [
+  "Check in with me regularly (email / MS Teams / in person).",
+  "Do timed, closed‑book practice questions as much as possible.",
+  "Submit practice work for feedback (individual questions, sections or exams).",
+  "Schedule time to come in and attend any extra revision classes.",
+  "Revise your notes and summary notes.",
+  "Review SACs and feedback; redo questions to practise skills.",
+  "Use online materials (Siena Central, Edrolo, revision slides).",
+  "Keep your Task Words document beside you during practice.",
+  "Use your KK checklist to focus your revision.",
+  "Revise glossary terms / Quizlet.",
+  "Create visual organisers (mind maps, tables) for key topics.",
+  "Ask questions!",
+];
+
+// ---------- Local storage hooks ----------
+const LS_KEYS = {
+  uploads: "vce-econ-uploads",
+  done: "vce-econ-done",
+  checklist: "vce-econ-checklist",
+};
+
+function useLocalStorage(key, initial) {
+  const [state, setState] = useState(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : initial;
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(state));
+    } catch {}
+  }, [key, state]);
+  return [state, setState];
+}
+
+// ---------- Components ----------
+function Countdown() {
+  const [now, setNow] = useState(new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const diff = Math.max(0, EXAM_DATE - now);
+  const s = Math.floor(diff / 1000);
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const seconds = s % 60;
+  return (
+    <div className="w-full rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm">
+      <div className="text-sm text-neutral-500">Countdown to Exam</div>
+      <div className="mt-2 text-4xl font-semibold tracking-tight">{days}d {hours}h {minutes}m {seconds}s</div>
+      <div className="mt-1 text-neutral-600">Exam starts {fmt.format(EXAM_DATE)} at 11:45</div>
+    </div>
+  );
+}
+
+function Schedule() {
+  const [done, setDone] = useLocalStorage(LS_KEYS.done, {});
+
+  const toggle = (id) => setDone((d) => ({ ...d, [id]: !d[id] }));
+
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {schedule.map((item) => (
+        <div key={item.id} className={classNames("rounded-2xl border p-5 shadow-sm", done[item.id] ? "border-green-400 bg-green-50" : "border-neutral-200 bg-white")}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-xs uppercase tracking-wide text-neutral-500">{item.label}</div>
+              <div className="text-lg font-medium text-neutral-900">{item.date ? fmt.format(item.date) : "—"}</div>
+            </div>
+            <button onClick={() => toggle(item.id)} className={classNames("rounded-full px-3 py-1 text-sm", done[item.id] ? "bg-green-600 text-white" : "bg-neutral-900 text-white hover:bg-neutral-800")}>{done[item.id] ? "Done" : "Mark done"}</button>
+          </div>
+
+          {(item.inClass?.length || item.home?.length) && (
+            <div className="mt-4 space-y-3">
+              {item.inClass?.length > 0 && (
+                <div>
+                  <div className="text-sm font-semibold">In‑class</div>
+                  <ul className="mt-1 list-inside list-disc text-sm text-neutral-700">
+                    {item.inClass.map((t, i) => (
+                      <li key={i}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {item.home?.length > 0 && (
+                <div>
+                  <div className="text-sm font-semibold">Home learning</div>
+                  <ul className="mt-1 list-inside list-disc text-sm text-neutral-700">
+                    {item.home.map((t, i) => (
+                      <li key={i}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ICS export buttons */}
+          {item.date && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50"
+                onClick={() => {
+                  const summary = `${item.label}`;
+                  const start = new Date(item.date);
+                  const end = new Date(start.getTime() + 60 * 60 * 1000);
+                  download(`${item.id}.ics`, toICS({
+                    title: summary,
+                    description: (item.inClass?.join("\n") || "") + (item.home?.length ? "\n\nHome learning:\n" + item.home.join("\n") : ""),
+                    location: "School",
+                    start,
+                    end,
+                  }));
+                }}
+              >Add to calendar</button>
+
+              {item.zoom && (
+                <button
+                  className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50"
+                  onClick={() => {
+                    const z = item.zoom;
+                    download(`zoom-${item.id}.ics`, toICS({
+                      title: z.title,
+                      description: z.description,
+                      location: z.location,
+                      start: z.start,
+                      end: z.end,
+                    }));
+                  }}
+                >Add Zoom to calendar</button>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Uploads() {
+  const [uploads, setUploads] = useLocalStorage(LS_KEYS.uploads, []);
+  const inputRef = useRef(null);
+
+  const onFiles = async (files) => {
+    const arr = Array.from(files);
+    const newItems = await Promise.all(
+      arr.map(async (file) => ({
+        id: (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : `f-${Date.now()}-${Math.random()}`,
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        addedAt: Date.now(),
+      }))
+    );
+    setUploads((u) => [...newItems, ...u]);
+  };
+
+  return (
+    <div>
+      <div
+        className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-neutral-300 bg-white p-8 text-center hover:bg-neutral-50"
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (e.dataTransfer.files?.length) onFiles(e.dataTransfer.files);
+        }}
+      >
+        <div className="text-lg font-medium">Upload practice exams</div>
+        <div className="mt-1 text-sm text-neutral-600">Click or drag & drop. Files are listed locally in your browser.</div>
+        <input ref={inputRef} type="file" multiple className="hidden" onChange={(e) => e.target.files && onFiles(e.target.files)} />
+      </div>
+
+      <div className="mt-6">
+        {uploads.length === 0 ? (
+          <div className="text-sm text-neutral-500">No uploads yet.</div>
+        ) : (
+          <ul className="divide-y divide-neutral-200 rounded-2xl border bg-white">
+            {uploads.map((f) => (
+              <li key={f.id} className="flex items-center justify-between gap-3 p-4">
+                <div>
+                  <div className="text-sm font-medium">{f.name}</div>
+                  <div className="text-xs text-neutral-500">{(f.size / 1024).toFixed(1)} KB • {new Date(f.addedAt).toLocaleString()}</div>
+                </div>
+                <button
+                  className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50"
+                  onClick={() => setUploads((u) => u.filter((x) => x.id !== f.id))}
+                >Remove</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Checklist() {
+  const [ticks, setTicks] = useLocalStorage(LS_KEYS.checklist, reminders.map(() => false));
+
+  const toggle = (i) => setTicks((t) => t.map((v, idx) => (idx === i ? !v : v)));
+  const reset = () => setTicks(reminders.map(() => false));
+
+  return (
+    <div className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm">
+      <div className="flex items-center justify-between">
+        <div className="text-lg font-semibold">Revision checklist</div>
+        <button onClick={reset} className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50">Reset</button>
+      </div>
+      <ul className="mt-4 space-y-3">
+        {reminders.map((r, i) => (
+          <li key={i} className="flex items-start gap-3">
+            <input
+              id={`chk-${i}`}
+              type="checkbox"
+              checked={!!ticks[i]}
+              onChange={() => toggle(i)}
+              className="mt-1 h-4 w-4 cursor-pointer rounded border-neutral-400"
+            />
+            <label htmlFor={`chk-${i}`} className={classNames("text-sm", ticks[i] ? "line-through text-neutral-400" : "text-neutral-800")}>{r}</label>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// ---------- Dev self-tests (render with ?dev=1) ----------
+function runDevTests() {
+  const results = [];
+  const add = (name, passed, message = "") => results.push({ name, passed, message });
+
+  try {
+    const ics = toICS({
+      title: "Test Event",
+      description: "Line1\nLine2",
+      location: "Room 1",
+      start: new Date("2025-10-01T10:00:00"),
+      end: new Date("2025-10-01T11:00:00"),
+    });
+    add("ICS format begins with VCALENDAR", typeof ics === "string" && ics.startsWith("BEGIN:VCALENDAR"));
+  } catch (e) {
+    add("ICS generation throws no error", false, String(e));
+  }
+
+  try {
+    const ok = Array.isArray(schedule) && schedule.length > 0 && schedule.every((it) => it && typeof it.id === "string" && typeof it.label === "string" && (it.date === null || it.date instanceof Date) && Array.isArray(it.inClass) && Array.isArray(it.home));
+    add("Schedule structure is valid", ok);
+  } catch (e) {
+    add("Schedule structure validation", false, String(e));
+  }
+
+  try {
+    const ok = Array.isArray(reminders) && reminders.length > 0;
+    add("Reminders exist", ok);
+  } catch (e) {
+    add("Reminders validation", false, String(e));
+  }
+
+  try {
+    const diff = Math.max(0, EXAM_DATE - new Date());
+    const ok = Number.isFinite(diff) && diff >= 0;
+    add("Countdown diff is non-negative number", ok);
+  } catch (e) {
+    add("Countdown diff calculation", false, String(e));
+  }
+
+  return results;
+}
+
+function DevPanel() {
+  const [results] = useState(() => runDevTests());
+  const passed = results.filter((r) => r.passed).length;
+  return (
+    <div className="mt-6 rounded-2xl border border-neutral-200 bg-white p-4 text-sm shadow-sm">
+      <div className="mb-2 font-semibold">Dev tests</div>
+      <ul className="list-inside list-disc">
+        {results.map((r, i) => (
+          <li key={i} className={r.passed ? "text-green-600" : "text-red-600"}>
+            {r.passed ? "✔" : "✖"} {r.name}
+            {r.message ? <span className="text-neutral-500"> — {r.message}</span> : null}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 text-neutral-600">{passed}/{results.length} passed</div>
+    </div>
+  );
+}
+
+function FooterNotes() {
+  return (
+    <div className="rounded-2xl border border-neutral-200 bg-white p-6 text-sm leading-6 text-neutral-700 shadow-sm">
+      <div className="font-semibold">Submission & feedback rules</div>
+      <ul className="mt-2 list-inside list-disc">
+        <li>Submit exams to the BOX at student reception.</li>
+        <li><strong>Self‑correct</strong> before submission. Non‑self‑corrected work will be returned without feedback.</li>
+        <li>Wait for feedback before submitting the next paper.</li>
+        <li>After a couple of papers, be selective and mark which questions you want detailed feedback on.</li>
+      </ul>
+      <div className="mt-4 text-xs text-neutral-500">This plan is a minimum. Tailor it to your needs.</div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [tab, setTab] = useState("schedule");
+  const DEV = typeof window !== "undefined" && window.location.search.includes("dev=1");
+
+  return (
+    <div className="min-h-screen bg-white text-neutral-900">
+      <header className="mx-auto w-full max-w-6xl px-5 py-8">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">VCE Economics · Exam Revision</h1>
+            <p className="mt-1 text-sm text-neutral-600">Clean, simple hub for your revision timeline, uploads and checklist.</p>
+          </div>
+          {DEV && (
+            <span className="rounded-full bg-neutral-900 px-3 py-1 text-xs text-white">DEV</span>
+          )}
+        </div>
+        <div className="mt-6"><Countdown /></div>
+
+        <nav className="mt-6 flex gap-2">
+          {[
+            { id: "schedule", label: "Schedule" },
+            { id: "uploads", label: "Uploads" },
+            { id: "checklist", label: "Checklist" },
+            { id: "notes", label: "Submission rules" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={classNames(
+                "rounded-full px-4 py-2 text-sm",
+                tab === t.id ? "bg-neutral-900 text-white" : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl px-5 pb-16">
+        {tab === "schedule" && (
+          <div className="space-y-6">
+            <Schedule />
+            {DEV && <DevPanel />}
+          </div>
+        )}
+        {tab === "uploads" && (
+          <div className="space-y-6">
+            <Uploads />
+            {DEV && <DevPanel />}
+          </div>
+        )}
+        {tab === "checklist" && (
+          <div className="space-y-6">
+            <Checklist />
+            {DEV && <DevPanel />}
+          </div>
+        )}
+        {tab === "notes" && (
+          <div className="space-y-6">
+            <FooterNotes />
+            {DEV && <DevPanel />}
+          </div>
+        )}
+      </main>
+
+      <footer className="border-t border-neutral-200 bg-white py-8">
+        <div className="mx-auto w-full max-w-6xl px-5 text-xs text-neutral-500">
+          Built for Siena College · Your data stays in your browser. Export events via ICS to your calendar.
+        </div>
+      </footer>
+    </div>
+  );
+}

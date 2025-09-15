@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>VCE Economics · Exam Revision</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-white text-neutral-900">
+  <div id="root"></div>
+
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    const EXAM_DATE = new Date("2025-10-30T11:45:00");
+    const fmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+
+    function Countdown() {
+      const [now, setNow] = useState(new Date());
+      useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
+      const diff = Math.max(0, EXAM_DATE - now);
+      const s = Math.floor(diff / 1000);
+      const days = Math.floor(s / 86400), hours = Math.floor((s % 86400) / 3600), minutes = Math.floor((s % 3600) / 60), seconds = s % 60;
+      return <div className="p-6 border rounded-2xl shadow-sm">
+        <div className="text-sm text-neutral-500">Countdown to Exam</div>
+        <div className="text-4xl font-semibold">{days}d {hours}h {minutes}m {seconds}s</div>
+        <div className="text-neutral-600">Exam starts {fmt.format(EXAM_DATE)} at 11:45</div>
+      </div>;
+    }
+
+    function App() {
+      return (
+        <div className="max-w-2xl mx-auto p-6">
+          <h1 className="text-2xl font-bold mb-4">VCE Economics · Exam Revision</h1>
+          <Countdown/>
+          <p className="mt-6 text-neutral-700">This is a simplified demo. Full schedule, uploads, and checklist can be added as in the React code.</p>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+  </script>
+</body>
+</html>
